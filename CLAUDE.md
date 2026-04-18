@@ -4,90 +4,74 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## About This Project
 
-This project is derived from the [Pamplejuce](https://github.com/sudara/pamplejuce) template — a JUCE audio plugin template using CMake, C++23, and modern CI/CD. It builds cross-platform (macOS, Windows, Linux) with support for multiple plugin formats (VST3, AU, AUv3, CLAP, Standalone).
+SNES Synth is an Audio Unit (AU) plugin for Logic Pro that emulates the Super Nintendo's S-DSP audio chip. It is built on the [Pamplejuce](https://github.com/sudara/pamplejuce) JUCE template using CMake, C++23, Catch2 tests, and melatonin_inspector.
 
-The template provides the build system, CI/CD, and project structure. The plugin-specific logic lives in `source/`.
+MIDI input triggers SNES DSP voices that decode BRR (Bit Rate Reduction) samples with hardware-accurate Gaussian interpolation, exponential ADSR envelopes, and an 8-tap FIR echo/reverb — all running internally at 32 kHz and resampled to the host rate.
+
+Plugin IDs: Manufacturer `Snes`, Code `Sn01`. Bundle ID: `com.snes-synth.snes-synth`.
 
 ## Build Commands
 
 ```bash
-# Configure (run once, or after CMakeLists.txt changes)
-cmake -B Builds -DCMAKE_BUILD_TYPE=Release
+# Configure (Xcode generator — run once, or after CMakeLists.txt changes)
+cmake -B build -G Xcode
 
-# Build
-cmake --build Builds --config Release
+# Build AU plugin (primary target for Logic Pro development)
+cmake --build build --config Debug --target SnesSynth_AU
 
-# Run tests (from project root)
-ctest --test-dir Builds --verbose --output-on-failure
+# Build all formats
+cmake --build build --config Debug
 
-# Or run tests directly
-./Builds/Tests
+# Run tests
+ctest --test-dir build --verbose --output-on-failure -C Debug
 
-# Run a single test by name
-./Builds/Tests "[test name]"
+# Validate AU plugin (aumu = Music Device / instrument type)
+auval -v aumu Sn01 Snes
 
-# Run benchmarks
-./Builds/Benchmarks
+# Force Logic Pro to rescan plugins if it doesn't pick up a new build
+killall -9 coreaudiod
 ```
 
-For faster builds, add Ninja: `cmake -B Builds -G Ninja -DCMAKE_BUILD_TYPE=Release`
+The AU plugin auto-copies to `~/Library/Audio/Plug-Ins/Components/` after each build (`COPY_PLUGIN_AFTER_BUILD TRUE` in CMakeLists.txt).
 
-On macOS for universal binary: `-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"`
+## SNES DSP Architecture (what we're building)
 
-## Project Structure
+The S-DSP processes 8 independent voices. Each voice runs this pipeline per sample tick:
 
-- `source/` - Plugin source code (PluginProcessor, PluginEditor)
-- `tests/` - Catch2 test files
-- `benchmarks/` - Catch2 benchmark files
-- `cmake/` - CMake modules (Tests.cmake, Benchmarks.cmake, Assets.cmake, etc.)
-- `modules/` - Git submodules: clap-juce-extensions, melatonin_inspector
-- `JUCE/` - JUCE framework (git submodule)
-- `assets/` - Binary resources (auto-included via juce_add_binary_data)
-- `packaging/` - Installer resources and scripts
+```
+BRR Decode → Gaussian Interpolation → ADSR Envelope → Stereo Volume → [Sum 8 voices] → Echo FIR → DAC
+```
 
-## Architecture
+**BRR (Bit Rate Reduction)**: SNES ADPCM format. 9 bytes encodes 16 samples. Each block has a header byte `[RANGE:4][FILTER:2][LOOP:1][END:1]` and 4 prediction filters. Hardware-accurate integer arithmetic is required.
 
-**SharedCode Library**: The `SharedCode` INTERFACE library links plugin source code to both the main plugin target and the Tests target, avoiding ODR violations.
+**Gaussian Interpolation**: Mandatory for authenticity — games were mixed assuming it. A 512-entry coefficient table blends 4 consecutive decoded samples. Source the exact table from Snes9x. Bypassing it makes samples sound too bright.
 
-**CMake Modules**:
-- `PamplejuceVersion.cmake` - Reads VERSION file, optional auto-bump patch level
-- `Assets.cmake` - Auto-includes all files in assets/ as binary data
-- `Tests.cmake` - Configures Catch2 test target
-- `Benchmarks.cmake` - Configures Catch2 benchmark target
-- `PamplejuceIPP.cmake` - Intel IPP integration (optional)
+**Pitch Counter**: 14-bit 2.12 fixed-point. `$1000` = native 32 kHz playback. MIDI note → pitch: `pitchReg = (noteHz / sampleRootHz) * 0x1000`.
 
-**Test Discovery**: Uses `catch_discover_tests()` with `PRE_TEST` discovery mode for Xcode compatibility.
+**ADSR Envelope**: 11-bit internal value (0–2047). Do NOT use JUCE's built-in ADSR (linear curves). Implement the SNES 32-entry period table and exponential decay: `env -= 1; env -= env >> 8`.
 
-## Key Configuration
+**Echo/FIR**: Ring buffer with 8-tap FIR filter (8-bit signed 1.7 fixed-point). Absolute sum of FIR taps must stay ≤ 128. Positive EFB = warm reverb; negative EFB = metallic ring.
 
-Edit `CMakeLists.txt` to customize:
-- `PROJECT_NAME` - Internal name (no spaces)
-- `PRODUCT_NAME` - Display name in DAWs (can have spaces)
-- `COMPANY_NAME` - Used for bundle name
-- `BUNDLE_ID` - macOS bundle identifier
-- `FORMATS` - Plugin formats to build (Standalone AU VST3 AUv3)
-- `PLUGIN_MANUFACTURER_CODE` / `PLUGIN_CODE` - 4-character plugin IDs
+**Sample rate**: DSP runs internally at 32,000 Hz. Resample output to host rate (44.1/48 kHz).
 
-Version is read from the `VERSION` file in project root.
+## Plugin Structure
 
-## Code Quality
+The main plugin entry points are `source/PluginProcessor.cpp` and `source/PluginEditor.cpp`. SNES DSP implementation classes will live alongside them in `source/`.
 
-Always resolve any compile warnings encountered during builds. Warnings should be treated as errors and fixed before considering a task complete.
+**SharedCode**: All source in `source/` compiles into an `INTERFACE` library that links to both the plugin target and the Tests target — this avoids ODR violations when the same code is tested.
 
-Note: LSP/clangd often reports false positive diagnostic errors (like "undeclared identifier", "file not found") because it doesn't have full context of the JUCE module system. Ignore these unless the actual build fails.
-
-## Includes
-
-JUCE modules include common standard library headers (`<vector>`, `<algorithm>`, `<string>`, `<memory>`, etc.) so you don't need to add those explicitly in JUCE code. Adding them is harmless but redundant.
+**Assets**: Any files placed in `assets/` are automatically embedded as binary data via `juce_add_binary_data` and accessible via the `BinaryData` namespace.
 
 ## Realtime Safety
 
-For anything in the audio thread / hot DSP path (e.g. `processBlock`):
-- Allocate in constructors or `prepareToPlay`, not while rendering audio
-- Avoid dynamic allocations and container growth (`std::vector::push_back`, map insertion, string building)
-- Prefer fixed-size storage (`std::array`, preallocated buffers, fixed-capacity queues)
-- Keep operations deterministic and lock-free where possible
+All code in `processBlock` runs on the audio thread:
+- Pre-allocate everything in `prepareToPlay()` — no `new`/`delete`, no `push_back`, no string building
+- Use `std::array` or pre-sized buffers, not `std::vector` with dynamic growth
+- Use `juce::AbstractFifo` for lock-free inter-thread communication
+- `juce::ScopedNoDenormals` at the top of `processBlock` is essential — echo feedback generates denormals
 
 ## Code Style
 
-Uses `.clang-format` with Allman-style braces, 4-space indentation, no column limit.
+`.clang-format` configured: Allman-style braces, 4-space indentation, no column limit.
+
+Clangd/LSP will report false-positive errors for JUCE macro-generated symbols (e.g. `JucePlugin_Name`, `BinaryData::*`). Ignore these — if the CMake build passes, the code is correct.
