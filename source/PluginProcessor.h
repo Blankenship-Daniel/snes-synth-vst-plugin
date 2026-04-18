@@ -13,6 +13,28 @@
     #include "ipps.h"
 #endif
 
+// PluginProcessor — top-level AudioProcessor for the SNES Synth AU/VST plugin.
+//
+// Owns:
+//   - juce::Synthesiser with 8 SnesVoice instances (the SNES had 8 hardware voices)
+//   - SnesEchoProcessor applied post-mix at host sample rate
+//   - APVTS (AudioProcessorValueTreeState) for all automatable parameters
+//
+// APVTS parameter IDs and ranges:
+//   "ar"              int  0–15   Attack rate  (0=slow, 15=~2 ms)
+//   "dr"              int  0–7    Decay rate   (0=slow, 7=fast)
+//   "sl"              int  0–7    Sustain level (0=silence, 7=full)
+//   "sr"              int  0–31   Sustain/release rate (0=hold, 31=fastest)
+//   "echoMix"         float 0–1   Wet/dry mix for echo
+//   "echoDelay"       float 0–240 Delay time in milliseconds
+//   "echoFeedback"    float 0–1   Echo feedback level
+//   "sampleSelect"    int  1-based ComboBox index (1=EP, 2=Organ, or SPC samples)
+//
+// Thread safety:
+//   Audio thread  : processBlock(), prepareToPlay(), releaseResources()
+//   Message thread: loadFromSpc(), setSpcSampleIndex(), createEditor()
+//   Any thread    : getVoiceLevel(), getVoicePhase(), getVoiceNote() (atomic reads)
+//                   getKeyboardState(), getApvts(), getSpcSampleCount()
 class PluginProcessor : public juce::AudioProcessor
 {
 public:

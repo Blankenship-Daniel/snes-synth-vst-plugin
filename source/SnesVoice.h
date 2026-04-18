@@ -6,11 +6,31 @@
 #include <cmath>
 #include <juce_audio_basics/juce_audio_basics.h>
 
+// SnesVoice — one SNES S-DSP voice (PluginProcessor owns a pool of 8).
+//
+// Render pipeline per processBlock() call:
+//   1. Compute how many 32 kHz ticks are needed to fill the host-rate block.
+//   2. render32kHz() decodes BRR, applies Gaussian interpolation and ADSR for
+//      each tick, writing into internalBufL_/R_.
+//   3. LagrangeInterpolator resamples 32 kHz → host rate into the output buffer.
+//   4. Any unconsumed 32 kHz samples are kept in leftoverSamples_ for the next block.
+//
+// Voice lifecycle:
+//   MIDI note-on  → startNote()  → state_.keyOn(), renders until ADSR reaches Release tail
+//   MIDI note-off → stopNote()   → state_.keyOff(), voice finishes Release then dies
+//   Voice stolen  → stopNote(allowTailOff=false) → beginHardStopTransition() (32-sample fade)
+//
+// Thread safety:
+//   renderNextBlock(), startNote(), stopNote() — called on the audio thread.
+//   getEnvelopeLevel(), getEnvPhase(), getMidiNote() — safe to call from any thread
+//   (written on audio thread via relaxed atomics, read on message thread for metering).
 class SnesVoice : public juce::SynthesiserVoice
 {
 public:
     SnesVoice();
 
+    // Zeros all DSP state and stops any in-progress note. Safe to call before
+    // prepareToPlay() or between notes. Not RT-safe — call only from the audio thread.
     void reset() noexcept;
 
     bool canPlaySound (juce::SynthesiserSound* sound) override;

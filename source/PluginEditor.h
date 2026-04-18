@@ -6,6 +6,25 @@
 #include "melatonin_inspector/melatonin_inspector.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 
+// PluginEditor — SNES-themed plugin UI (580×560 px).
+//
+// Layout (top → bottom):
+//   Title bar      : "SNES Synth" label + "S-DSP · SPC700" chip subtitle
+//   Voice section  : VoiceMeterComponent — 8 lanes, each shows phase dot, level bar, note name
+//   ADSR section   : preset strip (AdsrPresetComponent) + live curve (AdsrCurveComponent)
+//                    + AR/DR/SL/SR rotary knobs colour-coded to SNES controller buttons
+//   Echo section   : Mix / Delay / Feedback rotary knobs
+//   Keyboard row   : octave-down/up buttons + MidiKeyboardComponent + sample selector +
+//                    "Load SPC..." button
+//
+// The colour palette (kBg*, kPhosphor, kSnes*) is defined as static constexpr members so
+// it can be referenced consistently across paint(), drawSection(), and widget setup in the
+// constructor. SNES controller button colours map ADSR phases: Y=Attack, B=Decay,
+// X=Sustain, A=Release — matching both the knob fill colours and the phase dots in the
+// voice meters.
+//
+// All UI work happens on the message thread. No audio-thread calls are made here;
+// voice data is read via atomic getters on PluginProcessor.
 class PluginEditor : public juce::AudioProcessorEditor
 {
 public:

@@ -1,8 +1,8 @@
 #pragma once
-#include <juce_audio_basics/juce_audio_basics.h>
-#include <array>
 #include <algorithm>
+#include <array>
 #include <cstdint>
+#include <juce_audio_basics/juce_audio_basics.h>
 
 // SnesEchoProcessor
 //
@@ -21,7 +21,7 @@ public:
     // Call before any processing.  Allocates the ring buffer.
     void prepare (double sampleRate, int /*maxBlockSize*/)
     {
-        sampleRate_  = sampleRate;
+        sampleRate_ = sampleRate;
         // Maximum delay: 240 ms (SNES hardware limit at 32 kHz = 7680 samples)
         bufferSize_ = static_cast<int> (sampleRate * 0.240) + 1;
         echoL_.fill (0.0f);
@@ -29,18 +29,22 @@ public:
         writePos_ = 0;
     }
 
-    void setParams (float delayMs, float feedback, float mix,
-                    const std::array<int8_t, 8>& firCoeffs)
+    // Update echo parameters. Safe to call from the audio thread between blocks.
+    // firCoeffs: 8 signed 8-bit values in 1.7 fixed-point (divide by 128 for real gain).
+    // Absolute sum of coefficients should stay ≤ 128 to avoid feedback runaway.
+    // Positive EFB coefficient = warm reverb; negative = metallic ring.
+    void setParams (float delayMs, float feedback, float mix, const std::array<int8_t, 8>& firCoeffs)
     {
-        delayMs_   = delayMs;
-        feedback_  = feedback;
-        mix_       = mix;
+        delayMs_ = delayMs;
+        feedback_ = feedback;
+        mix_ = mix;
         firCoeffs_ = firCoeffs;
     }
 
     void process (juce::AudioBuffer<float>& buffer, int startSample, int numSamples)
     {
-        if (mix_ <= 0.0f || bufferSize_ < 2) return;
+        if (mix_ <= 0.0f || bufferSize_ < 2)
+            return;
 
         int delaySamples = static_cast<int> (sampleRate_ * delayMs_ / 1000.0);
         delaySamples = std::clamp (delaySamples, 8, bufferSize_ - 1);
@@ -53,12 +57,12 @@ public:
         {
             // Accumulate FIR output over 8 taps spaced tapSpacing samples apart
             float firL = 0.0f, firR = 0.0f;
-            int   readPos = (writePos_ - delaySamples + bufferSize_) % bufferSize_;
+            int readPos = (writePos_ - delaySamples + bufferSize_) % bufferSize_;
 
             for (int t = 0; t < 8; ++t)
             {
-                int   tap = (readPos - t * tapSpacing + bufferSize_ * 2) % bufferSize_;
-                float c   = static_cast<float> (firCoeffs_[t]) / 128.0f;
+                int tap = (readPos - t * tapSpacing + bufferSize_ * 2) % bufferSize_;
+                float c = static_cast<float> (firCoeffs_[t]) / 128.0f;
                 firL += echoL_[tap] * c;
                 firR += echoR_[tap] * c;
             }
@@ -69,7 +73,8 @@ public:
 
             // Add wet echo to output
             L[i] += firL * mix_;
-            if (R) R[i] += firR * mix_;
+            if (R)
+                R[i] += firR * mix_;
 
             writePos_ = (writePos_ + 1) % bufferSize_;
         }
@@ -83,13 +88,13 @@ public:
     }
 
 private:
-    double sampleRate_  = 44100.0;
-    int    bufferSize_  = 1;
-    int    writePos_    = 0;
-    float  delayMs_     = 50.0f;
-    float  feedback_    = 0.3f;
-    float  mix_         = 0.0f;
-    std::array<int8_t, 8> firCoeffs_ {{ 127, 0, 0, 0, 0, 0, 0, 0 }};
+    double sampleRate_ = 44100.0;
+    int bufferSize_ = 1;
+    int writePos_ = 0;
+    float delayMs_ = 50.0f;
+    float feedback_ = 0.3f;
+    float mix_ = 0.0f;
+    std::array<int8_t, 8> firCoeffs_ { { 127, 0, 0, 0, 0, 0, 0, 0 } };
 
     static constexpr int kMaxEchoBufferSize = 46081; // 192 kHz * 0.240 + 1
     std::array<float, kMaxEchoBufferSize> echoL_ {}, echoR_ {};

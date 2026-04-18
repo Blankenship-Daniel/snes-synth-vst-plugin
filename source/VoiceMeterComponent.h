@@ -4,6 +4,18 @@
 #include <functional>
 #include <juce_gui_basics/juce_gui_basics.h>
 
+// VoiceMeterComponent — 8-lane SNES voice activity display.
+//
+// Each lane shows (top → bottom):
+//   Phase dot  : colour indicates ADSR state (green=Attack, yellow=Decay,
+//                blue=Sustain, grey=Release/inactive)
+//   Level bar  : envelope amplitude 0–1, with soft glow bloom; decays at 0.85×/tick
+//   Note name  : MIDI note as e.g. "C4", or "–" when inactive
+//   Lane number: 1–8 in dim text at the bottom
+//
+// Polling: timerCallback() fires at 30 Hz (started by setLevelProvider()).
+// All three providers are called on the message thread; they read atomics written
+// by SnesVoice on the audio thread — no locks needed.
 class VoiceMeterComponent : public juce::Component, private juce::Timer
 {
 public:
