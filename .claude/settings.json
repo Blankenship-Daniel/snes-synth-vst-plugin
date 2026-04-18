@@ -1,0 +1,55 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/Users/d0b01r1/Documents/code/snes-synth/.claude/hooks/clang-format.sh",
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "/Users/d0b01r1/Documents/code/snes-synth/.claude/hooks/build.sh",
+            "timeout": 120
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/Users/d0b01r1/Documents/code/snes-synth/.claude/hooks/test.sh",
+            "timeout": 120
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/Users/d0b01r1/Documents/code/snes-synth/.claude/hooks/au-validate.sh",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/Users/d0b01r1/Documents/code/snes-synth/.claude/hooks/notify.sh",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
