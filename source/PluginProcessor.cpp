@@ -185,6 +185,20 @@ float PluginProcessor::getVoiceLevel (int voiceIndex) const noexcept
     return voices_[voiceIndex]->getEnvelopeLevel();
 }
 
+SnesEnvState PluginProcessor::getVoicePhase (int voiceIndex) const noexcept
+{
+    if (voiceIndex < 0 || voiceIndex >= kNumVoices || voices_[voiceIndex] == nullptr)
+        return SnesEnvState::Release;
+    return voices_[voiceIndex]->getEnvPhase();
+}
+
+int PluginProcessor::getVoiceNote (int voiceIndex) const noexcept
+{
+    if (voiceIndex < 0 || voiceIndex >= kNumVoices || voices_[voiceIndex] == nullptr)
+        return -1;
+    return voices_[voiceIndex]->getMidiNote();
+}
+
 bool PluginProcessor::hasEditor() const { return true; }
 
 juce::AudioProcessorEditor* PluginProcessor::createEditor()

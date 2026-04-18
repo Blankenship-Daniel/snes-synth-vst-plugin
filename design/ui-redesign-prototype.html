@@ -1,0 +1,1024 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SNES Synth — Redesign Prototype</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Share+Tech+Mono&display=swap');
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    /* SNES palette */
+    --bg-chassis:   #1c1c2a;
+    --bg-panel:     #222236;
+    --bg-inset:     #14141f;
+    --border:       #3a3a5c;
+    --border-hi:    #5050a0;
+
+    /* Phosphor green display */
+    --phosphor:     #39ff8a;
+    --phosphor-dim: #1a7a3e;
+    --phosphor-glo: rgba(57,255,138,0.12);
+
+    /* SNES accent colors (controller buttons) */
+    --snes-y: #c0a000;   /* Y = yellow */
+    --snes-b: #b040a0;   /* B = purple */
+    --snes-a: #b04040;   /* A = red */
+    --snes-x: #4070c0;   /* X = blue */
+
+    /* Neutral */
+    --text-dim:  #6060a0;
+    --text-mid:  #9090cc;
+    --text-hi:   #c0c0ff;
+  }
+
+  body {
+    background: #0a0a14;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    font-family: 'Share Tech Mono', monospace;
+    padding: 40px 20px;
+    gap: 60px;
+    flex-wrap: wrap;
+  }
+
+  .column {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+  }
+
+  .label-tag {
+    font-family: 'Press Start 2P', monospace;
+    font-size: 9px;
+    color: var(--text-mid);
+    text-transform: uppercase;
+    letter-spacing: 2px;
+    text-align: center;
+  }
+
+  /* ── Plugin window ──────────────────────────────── */
+  .plugin {
+    width: 580px;
+    background: var(--bg-chassis);
+    border: 2px solid var(--border-hi);
+    border-radius: 6px;
+    overflow: hidden;
+    position: relative;
+
+    /* Subtle scanline overlay */
+    background-image:
+      repeating-linear-gradient(
+        0deg,
+        transparent,
+        transparent 2px,
+        rgba(0,0,0,0.08) 2px,
+        rgba(0,0,0,0.08) 4px
+      );
+  }
+
+  /* CRT phosphor glow on the "screen" areas */
+  .plugin::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: radial-gradient(ellipse 70% 50% at 50% 30%, rgba(57,255,138,0.04) 0%, transparent 70%);
+    z-index: 1;
+  }
+
+  /* ── Title bar ──────────────────────────────────── */
+  .titlebar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 12px;
+    background: var(--bg-inset);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .titlebar-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .snes-logo {
+    font-family: 'Press Start 2P', monospace;
+    font-size: 11px;
+    color: var(--phosphor);
+    text-shadow: 0 0 8px var(--phosphor), 0 0 16px rgba(57,255,138,0.4);
+    letter-spacing: 3px;
+  }
+
+  .title-chip-badge {
+    font-size: 8px;
+    font-family: 'Share Tech Mono', monospace;
+    color: var(--text-dim);
+    border: 1px solid var(--border);
+    padding: 2px 5px;
+    border-radius: 2px;
+    letter-spacing: 1px;
+  }
+
+  .btn-options {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 11px;
+    color: var(--text-mid);
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    padding: 3px 8px;
+    cursor: pointer;
+    letter-spacing: 1px;
+    transition: color 0.15s, border-color 0.15s;
+  }
+  .btn-options:hover { color: var(--text-hi); border-color: var(--border-hi); }
+
+  /* ── SPC loader row ─────────────────────────────── */
+  .loader-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    background: var(--bg-panel);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .sample-selector {
+    flex: 1;
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 11px;
+    color: var(--phosphor);
+    background: var(--bg-inset);
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    padding: 4px 8px;
+    appearance: none;
+    cursor: pointer;
+  }
+
+  .selector-wrap {
+    position: relative;
+    flex: 1;
+  }
+  .selector-wrap::after {
+    content: '▾';
+    position: absolute;
+    right: 8px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--text-dim);
+    pointer-events: none;
+    font-size: 10px;
+  }
+
+  .btn-load {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 11px;
+    color: var(--phosphor);
+    background: var(--bg-inset);
+    border: 1px solid var(--phosphor-dim);
+    border-radius: 3px;
+    padding: 4px 10px;
+    cursor: pointer;
+    letter-spacing: 0.5px;
+    transition: background 0.15s, box-shadow 0.15s;
+  }
+  .btn-load:hover {
+    background: rgba(57,255,138,0.1);
+    box-shadow: 0 0 6px var(--phosphor-glo);
+  }
+
+  .spc-status {
+    font-size: 10px;
+    color: var(--text-dim);
+    letter-spacing: 0.5px;
+  }
+
+  /* ── Section wrapper ────────────────────────────── */
+  .section {
+    margin: 6px 10px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    overflow: hidden;
+  }
+
+  .section-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 10px;
+    background: var(--bg-inset);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .section-title {
+    font-family: 'Press Start 2P', monospace;
+    font-size: 7px;
+    color: var(--text-mid);
+    letter-spacing: 2px;
+    text-transform: uppercase;
+  }
+
+  .section-accent {
+    width: 4px;
+    height: 4px;
+    border-radius: 1px;
+    flex-shrink: 0;
+  }
+
+  .section-body {
+    padding: 8px 10px;
+    background: var(--bg-panel);
+  }
+
+  /* ── Voice meters ───────────────────────────────── */
+  .voice-grid {
+    display: grid;
+    grid-template-columns: repeat(8, 1fr);
+    gap: 4px;
+  }
+
+  .voice-lane {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+  }
+
+  .voice-num {
+    font-family: 'Press Start 2P', monospace;
+    font-size: 6px;
+    color: var(--text-dim);
+  }
+
+  .voice-bar-track {
+    width: 100%;
+    height: 52px;
+    background: var(--bg-inset);
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .voice-bar-fill {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    background: linear-gradient(to top, var(--phosphor) 0%, var(--phosphor-dim) 100%);
+    box-shadow: 0 0 4px var(--phosphor-glo);
+    transition: height 0.05s;
+    border-radius: 1px;
+  }
+
+  /* ADSR phase color chips at top of voice bar */
+  .voice-phase-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--bg-inset);
+    border: 1px solid var(--border);
+    transition: background 0.1s, box-shadow 0.1s;
+  }
+
+  .voice-note {
+    font-size: 8px;
+    color: var(--text-dim);
+    letter-spacing: 0px;
+    height: 10px;
+    line-height: 10px;
+  }
+
+  /* Voice lane states for demo */
+  .voice-lane.active .voice-phase-dot { background: var(--phosphor); box-shadow: 0 0 4px var(--phosphor); }
+  .voice-lane.decay  .voice-phase-dot { background: var(--snes-y); box-shadow: 0 0 4px var(--snes-y); }
+  .voice-lane.sustain .voice-phase-dot { background: var(--snes-x); box-shadow: 0 0 4px var(--snes-x); }
+
+  /* ── ADSR envelope section ──────────────────────── */
+  .adsr-layout {
+    display: flex;
+    gap: 10px;
+    align-items: stretch;
+  }
+
+  .adsr-knobs {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+    flex: 1;
+  }
+
+  .adsr-curve-panel {
+    width: 100px;
+    flex-shrink: 0;
+    background: var(--bg-inset);
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 6px;
+  }
+
+  .adsr-curve-label {
+    font-family: 'Press Start 2P', monospace;
+    font-size: 6px;
+    color: var(--text-dim);
+    letter-spacing: 1px;
+  }
+
+  /* ── Knob ───────────────────────────────────────── */
+  .knob-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+  }
+
+  .knob {
+    position: relative;
+    width: 42px;
+    height: 42px;
+  }
+
+  .knob svg {
+    width: 100%;
+    height: 100%;
+  }
+
+  .knob-value {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 10px;
+    color: var(--phosphor);
+    text-align: center;
+    line-height: 1;
+    text-shadow: 0 0 6px rgba(57,255,138,0.5);
+  }
+
+  .knob-label {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 9px;
+    color: var(--text-mid);
+    text-align: center;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+
+  /* ── Echo section ───────────────────────────────── */
+  .echo-layout {
+    display: flex;
+    gap: 10px;
+    align-items: stretch;
+  }
+
+  .echo-knobs {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+    flex: 1;
+  }
+
+  .echo-viz {
+    width: 100px;
+    flex-shrink: 0;
+    background: var(--bg-inset);
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 6px;
+    gap: 4px;
+  }
+
+  .echo-viz-label {
+    font-family: 'Press Start 2P', monospace;
+    font-size: 6px;
+    color: var(--text-dim);
+    letter-spacing: 1px;
+  }
+
+  /* ── Keyboard section ───────────────────────────── */
+  .keyboard-section {
+    background: var(--bg-inset);
+    border-top: 1px solid var(--border);
+    padding: 6px 10px 8px;
+  }
+
+  .keyboard-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 5px;
+  }
+
+  .oct-btn {
+    font-family: 'Press Start 2P', monospace;
+    font-size: 8px;
+    color: var(--text-mid);
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: 2px;
+    width: 22px;
+    height: 18px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: color 0.1s, border-color 0.1s;
+  }
+  .oct-btn:hover { color: var(--phosphor); border-color: var(--phosphor-dim); }
+
+  .oct-label {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 11px;
+    color: var(--text-hi);
+    min-width: 28px;
+    text-align: center;
+  }
+
+  .pitch-bend-note {
+    font-size: 9px;
+    color: var(--text-dim);
+    margin-left: 4px;
+  }
+
+  /* Piano keyboard */
+  .piano {
+    width: 100%;
+    height: 56px;
+    position: relative;
+    display: flex;
+  }
+
+  .piano-white {
+    flex: 1;
+    background: #d8d8e8;
+    border: 1px solid #8888aa;
+    border-radius: 0 0 3px 3px;
+    position: relative;
+    height: 100%;
+    cursor: pointer;
+    transition: background 0.05s;
+  }
+  .piano-white:hover { background: #f0f0ff; }
+  .piano-white.active { background: var(--phosphor); box-shadow: 0 0 4px var(--phosphor); }
+
+  .piano-black {
+    position: absolute;
+    width: 60%;
+    height: 62%;
+    background: #1a1a2a;
+    border: 1px solid #3a3a5a;
+    border-radius: 0 0 2px 2px;
+    z-index: 2;
+    cursor: pointer;
+    transition: background 0.05s;
+  }
+  .piano-black:hover { background: #2a2a4a; }
+
+  .piano-octave-label {
+    position: absolute;
+    bottom: 3px;
+    left: 0;
+    right: 0;
+    text-align: center;
+    font-size: 7px;
+    color: #6a6a8a;
+    pointer-events: none;
+    font-family: 'Share Tech Mono', monospace;
+  }
+
+  /* ── SVG knob helper ────────────────────────────── */
+  .knob-ring-track { fill: none; stroke: #2a2a40; stroke-width: 3.5; stroke-linecap: round; }
+  .knob-ring-fill  { fill: none; stroke: var(--phosphor); stroke-width: 3.5; stroke-linecap: round;
+                     filter: drop-shadow(0 0 2px rgba(57,255,138,0.8)); }
+  .knob-dot        { fill: #6090dd; }
+
+  /* ── Comparison layout ──────────────────────────── */
+  .comparison-title {
+    font-family: 'Press Start 2P', monospace;
+    font-size: 8px;
+    color: var(--text-dim);
+    letter-spacing: 2px;
+    text-align: center;
+    margin-bottom: 6px;
+  }
+
+  .before-after {
+    display: flex;
+    gap: 60px;
+    align-items: flex-start;
+    justify-content: center;
+    flex-wrap: wrap;
+  }
+
+  .ba-panel {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .ba-label {
+    font-family: 'Press Start 2P', monospace;
+    font-size: 8px;
+    letter-spacing: 3px;
+    padding: 4px 12px;
+    border-radius: 2px;
+  }
+  .ba-label.before { color: #a04040; border: 1px solid #a04040; }
+  .ba-label.after  { color: var(--phosphor); border: 1px solid var(--phosphor); box-shadow: 0 0 6px var(--phosphor-glo); }
+
+  /* ── Issue annotations ──────────────────────────── */
+  .issues-list {
+    max-width: 340px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .issue-item {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+  }
+
+  .issue-num {
+    font-family: 'Press Start 2P', monospace;
+    font-size: 7px;
+    color: var(--bg-chassis);
+    background: var(--snes-a);
+    border-radius: 2px;
+    width: 18px;
+    height: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    margin-top: 1px;
+  }
+
+  .issue-body h4 {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 12px;
+    color: var(--text-hi);
+    margin-bottom: 3px;
+  }
+
+  .issue-body p {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 10px;
+    color: var(--text-dim);
+    line-height: 1.5;
+  }
+
+  .fix-badge {
+    display: inline-block;
+    font-size: 9px;
+    font-family: 'Share Tech Mono', monospace;
+    color: var(--phosphor);
+    background: rgba(57,255,138,0.08);
+    border: 1px solid var(--phosphor-dim);
+    border-radius: 2px;
+    padding: 1px 5px;
+    margin-top: 3px;
+  }
+
+  /* Animated voice bar demo */
+  @keyframes voice1 { 0%,100%{height:0} 20%{height:80%} 60%{height:30%} 90%{height:5%} }
+  @keyframes voice2 { 0%,100%{height:0} 35%{height:70%} 70%{height:40%} 95%{height:10%} }
+  @keyframes voice5 { 0%,100%{height:0} 10%{height:90%} 50%{height:55%} 85%{height:15%} }
+
+  .v1-fill { animation: voice1 2.1s ease-in-out infinite; }
+  .v2-fill { animation: voice2 2.6s ease-in-out infinite 0.4s; }
+  .v5-fill { animation: voice5 1.8s ease-in-out infinite 1.1s; }
+
+  /* ADSR curve SVG */
+  .adsr-svg path {
+    fill: none;
+    stroke: var(--phosphor);
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    filter: drop-shadow(0 0 2px rgba(57,255,138,0.6));
+  }
+  .adsr-svg line {
+    stroke: var(--border);
+    stroke-width: 0.5;
+    stroke-dasharray: 2 2;
+  }
+
+  /* Echo delay taps visualization */
+  .echo-tap {
+    display: inline-block;
+    width: 4px;
+    border-radius: 1px;
+    background: var(--snes-x);
+    box-shadow: 0 0 3px rgba(64,112,192,0.5);
+  }
+</style>
+</head>
+<body>
+
+<!-- ══════════════════════════════════════════════════════
+     REDESIGNED PLUGIN
+     ════════════════════════════════════════════════════ -->
+<div class="column">
+  <div class="ba-label after">PROPOSED REDESIGN</div>
+  <div class="plugin">
+
+    <!-- Title bar -->
+    <div class="titlebar">
+      <div class="titlebar-left">
+        <span class="snes-logo">SNES Synth</span>
+        <span class="title-chip-badge">S-DSP · SPC700</span>
+      </div>
+      <button class="btn-options">OPTIONS</button>
+    </div>
+
+    <!-- SPC loader row -->
+    <div class="loader-row">
+      <div class="selector-wrap" style="flex:1">
+        <select class="sample-selector" style="width:100%">
+          <option>Src 13 — Piano</option>
+          <option>Src 00 — Strings</option>
+        </select>
+      </div>
+      <button class="btn-load">LOAD SPC...</button>
+      <span class="spc-status">No SPC loaded</span>
+    </div>
+
+    <!-- Voice meters section -->
+    <div class="section">
+      <div class="section-header">
+        <div class="section-accent" style="background: var(--phosphor)"></div>
+        <span class="section-title">8 Voices</span>
+        <span style="font-size:8px; color:var(--text-dim); margin-left:auto; letter-spacing:1px;">● ATTACK &nbsp; ● DECAY &nbsp; ● SUSTAIN</span>
+      </div>
+      <div class="section-body" style="padding: 6px 10px 8px;">
+        <div class="voice-grid">
+          <!-- Voice 1 (active / attack) -->
+          <div class="voice-lane active">
+            <div class="voice-phase-dot"></div>
+            <div class="voice-bar-track">
+              <div class="voice-bar-fill v1-fill" style="height:65%"></div>
+            </div>
+            <div class="voice-note" style="color:var(--phosphor)">C4</div>
+            <div class="voice-num">1</div>
+          </div>
+          <!-- Voice 2 (decay) -->
+          <div class="voice-lane decay">
+            <div class="voice-phase-dot"></div>
+            <div class="voice-bar-track">
+              <div class="voice-bar-fill v2-fill" style="height:38%; background: linear-gradient(to top, var(--snes-y), #7a6000)"></div>
+            </div>
+            <div class="voice-note" style="color:var(--snes-y)">E4</div>
+            <div class="voice-num">2</div>
+          </div>
+          <!-- Voices 3-4 silent -->
+          <div class="voice-lane">
+            <div class="voice-phase-dot"></div>
+            <div class="voice-bar-track"><div class="voice-bar-fill" style="height:0%"></div></div>
+            <div class="voice-note">—</div>
+            <div class="voice-num">3</div>
+          </div>
+          <div class="voice-lane">
+            <div class="voice-phase-dot"></div>
+            <div class="voice-bar-track"><div class="voice-bar-fill" style="height:0%"></div></div>
+            <div class="voice-note">—</div>
+            <div class="voice-num">4</div>
+          </div>
+          <!-- Voice 5 (active) -->
+          <div class="voice-lane active">
+            <div class="voice-phase-dot"></div>
+            <div class="voice-bar-track">
+              <div class="voice-bar-fill v5-fill" style="height:80%"></div>
+            </div>
+            <div class="voice-note" style="color:var(--phosphor)">G4</div>
+            <div class="voice-num">5</div>
+          </div>
+          <!-- Voices 6-8 silent -->
+          <div class="voice-lane">
+            <div class="voice-phase-dot"></div>
+            <div class="voice-bar-track"><div class="voice-bar-fill" style="height:0%"></div></div>
+            <div class="voice-note">—</div>
+            <div class="voice-num">6</div>
+          </div>
+          <div class="voice-lane">
+            <div class="voice-phase-dot"></div>
+            <div class="voice-bar-track"><div class="voice-bar-fill" style="height:0%"></div></div>
+            <div class="voice-note">—</div>
+            <div class="voice-num">7</div>
+          </div>
+          <div class="voice-lane">
+            <div class="voice-phase-dot"></div>
+            <div class="voice-bar-track"><div class="voice-bar-fill" style="height:0%"></div></div>
+            <div class="voice-note">—</div>
+            <div class="voice-num">8</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ADSR section -->
+    <div class="section">
+      <div class="section-header">
+        <div class="section-accent" style="background: var(--snes-y)"></div>
+        <span class="section-title">ADSR Envelope</span>
+      </div>
+      <div class="section-body">
+        <div class="adsr-layout">
+          <div class="adsr-knobs">
+            <!-- Attack -->
+            <div class="knob-wrap">
+              <div class="knob">
+                <svg viewBox="0 0 48 48">
+                  <circle cx="24" cy="24" r="18" fill="#14141f" stroke="#2a2a40" stroke-width="1"/>
+                  <path class="knob-ring-track" d="M 9.5 37 A 18 18 0 1 1 38.5 37" />
+                  <path class="knob-ring-fill"  d="M 9.5 37 A 18 18 0 0 1 26 6.5" stroke="var(--snes-y)" filter="drop-shadow(0 0 2px rgba(192,160,0,0.8))"/>
+                  <circle class="knob-dot" cx="24" cy="7.5" r="2.5" fill="#6090dd"/>
+                </svg>
+              </div>
+              <div class="knob-value" style="color:var(--snes-y)">10</div>
+              <div class="knob-label">Attack</div>
+            </div>
+            <!-- Decay -->
+            <div class="knob-wrap">
+              <div class="knob">
+                <svg viewBox="0 0 48 48">
+                  <circle cx="24" cy="24" r="18" fill="#14141f" stroke="#2a2a40" stroke-width="1"/>
+                  <path class="knob-ring-track" d="M 9.5 37 A 18 18 0 1 1 38.5 37" />
+                  <path class="knob-ring-fill"  d="M 9.5 37 A 18 18 0 0 1 22 6.5" stroke="var(--snes-b)" filter="drop-shadow(0 0 2px rgba(176,64,160,0.8))"/>
+                  <circle class="knob-dot" cx="24" cy="7.5" r="2.5" fill="#6090dd"/>
+                </svg>
+              </div>
+              <div class="knob-value" style="color:var(--snes-b)">5</div>
+              <div class="knob-label">Decay</div>
+            </div>
+            <!-- Sustain -->
+            <div class="knob-wrap">
+              <div class="knob">
+                <svg viewBox="0 0 48 48">
+                  <circle cx="24" cy="24" r="18" fill="#14141f" stroke="#2a2a40" stroke-width="1"/>
+                  <path class="knob-ring-track" d="M 9.5 37 A 18 18 0 1 1 38.5 37" />
+                  <path class="knob-ring-fill"  d="M 9.5 37 A 18 18 0 0 1 22 6.5" stroke="var(--snes-x)" filter="drop-shadow(0 0 2px rgba(64,112,192,0.8))"/>
+                  <circle class="knob-dot" cx="24" cy="7.5" r="2.5" fill="#6090dd"/>
+                </svg>
+              </div>
+              <div class="knob-value" style="color:var(--snes-x)">5</div>
+              <div class="knob-label">Sustain</div>
+            </div>
+            <!-- Release -->
+            <div class="knob-wrap">
+              <div class="knob">
+                <svg viewBox="0 0 48 48">
+                  <circle cx="24" cy="24" r="18" fill="#14141f" stroke="#2a2a40" stroke-width="1"/>
+                  <path class="knob-ring-track" d="M 9.5 37 A 18 18 0 1 1 38.5 37" />
+                  <path class="knob-ring-fill"  d="M 9.5 37 A 18 18 0 0 1 35 10" stroke="var(--snes-a)" filter="drop-shadow(0 0 2px rgba(176,64,64,0.8))"/>
+                  <circle class="knob-dot" cx="24" cy="7.5" r="2.5" fill="#6090dd"/>
+                </svg>
+              </div>
+              <div class="knob-value" style="color:var(--snes-a)">20</div>
+              <div class="knob-label">Release</div>
+            </div>
+          </div>
+
+          <!-- ADSR curve visualizer -->
+          <div class="adsr-curve-panel">
+            <div class="adsr-curve-label">ENVELOPE</div>
+            <svg class="adsr-svg" width="88" height="52" viewBox="0 0 88 52">
+              <!-- Grid lines -->
+              <line x1="0" y1="0" x2="88" y2="0"/>
+              <line x1="0" y1="25" x2="88" y2="25"/>
+              <!-- ADSR curve: A fast rise, D slow drop to sustain, S hold, R drop -->
+              <path d="M 4 48 L 20 4 L 38 30 L 58 30 L 78 48" />
+              <!-- Phase labels -->
+              <text x="10" y="52" fill="#3a3a5c" font-size="6" font-family="Share Tech Mono">A</text>
+              <text x="26" y="52" fill="#3a3a5c" font-size="6" font-family="Share Tech Mono">D</text>
+              <text x="44" y="52" fill="#3a3a5c" font-size="6" font-family="Share Tech Mono">S</text>
+              <text x="65" y="52" fill="#3a3a5c" font-size="6" font-family="Share Tech Mono">R</text>
+            </svg>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Echo/FIR section -->
+    <div class="section">
+      <div class="section-header">
+        <div class="section-accent" style="background: var(--snes-x)"></div>
+        <span class="section-title">Echo / FIR Reverb</span>
+        <span style="font-size:8px; color:var(--text-dim); margin-left:auto; letter-spacing:0.5px">8-tap FIR · 32 kHz</span>
+      </div>
+      <div class="section-body">
+        <div class="echo-layout">
+          <div class="echo-knobs">
+            <div class="knob-wrap">
+              <div class="knob">
+                <svg viewBox="0 0 48 48">
+                  <circle cx="24" cy="24" r="18" fill="#14141f" stroke="#2a2a40" stroke-width="1"/>
+                  <path class="knob-ring-track" d="M 9.5 37 A 18 18 0 1 1 38.5 37" />
+                  <path class="knob-ring-fill"  d="M 9.5 37 A 18 18 0 0 1 14 14" stroke="var(--snes-x)"/>
+                  <circle class="knob-dot" cx="24" cy="7.5" r="2.5"/>
+                </svg>
+              </div>
+              <div class="knob-value" style="color:var(--snes-x)">0.17</div>
+              <div class="knob-label">Mix</div>
+            </div>
+            <div class="knob-wrap">
+              <div class="knob">
+                <svg viewBox="0 0 48 48">
+                  <circle cx="24" cy="24" r="18" fill="#14141f" stroke="#2a2a40" stroke-width="1"/>
+                  <path class="knob-ring-track" d="M 9.5 37 A 18 18 0 1 1 38.5 37" />
+                  <path class="knob-ring-fill"  d="M 9.5 37 A 18 18 0 1 1 35 10" stroke="var(--snes-x)"/>
+                  <circle class="knob-dot" cx="24" cy="7.5" r="2.5"/>
+                </svg>
+              </div>
+              <div class="knob-value" style="color:var(--snes-x)">49ms</div>
+              <div class="knob-label">Delay</div>
+            </div>
+            <div class="knob-wrap">
+              <div class="knob">
+                <svg viewBox="0 0 48 48">
+                  <circle cx="24" cy="24" r="18" fill="#14141f" stroke="#2a2a40" stroke-width="1"/>
+                  <path class="knob-ring-track" d="M 9.5 37 A 18 18 0 1 1 38.5 37" />
+                  <path class="knob-ring-fill"  d="M 9.5 37 A 18 18 0 0 1 16 16" stroke="var(--snes-x)"/>
+                  <circle class="knob-dot" cx="24" cy="7.5" r="2.5"/>
+                </svg>
+              </div>
+              <div class="knob-value" style="color:var(--snes-x)">0.24</div>
+              <div class="knob-label">Feedback</div>
+            </div>
+          </div>
+
+          <!-- Echo tap visualization -->
+          <div class="echo-viz">
+            <div class="echo-viz-label">DELAY TAPS</div>
+            <div style="display:flex; align-items:flex-end; gap:3px; height:36px; padding:0 4px;">
+              <div class="echo-tap" style="height:28px; opacity:1.0"></div>
+              <div class="echo-tap" style="height:20px; opacity:0.75"></div>
+              <div class="echo-tap" style="height:14px; opacity:0.55"></div>
+              <div class="echo-tap" style="height:9px;  opacity:0.40"></div>
+              <div class="echo-tap" style="height:6px;  opacity:0.28"></div>
+              <div class="echo-tap" style="height:4px;  opacity:0.18"></div>
+              <div class="echo-tap" style="height:3px;  opacity:0.10"></div>
+              <div class="echo-tap" style="height:2px;  opacity:0.06"></div>
+            </div>
+            <div style="font-size:8px; color:var(--text-dim); letter-spacing:0.5px;">8 taps · 1.7fp</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Keyboard section -->
+    <div class="keyboard-section">
+      <div class="keyboard-controls">
+        <button class="oct-btn">◀</button>
+        <span class="oct-label">C4</span>
+        <button class="oct-btn">▶</button>
+        <span class="pitch-bend-note">Octave · MIDI 48–59 visible</span>
+      </div>
+      <div class="piano" id="piano">
+        <!-- 14 white keys = 2 octaves visible -->
+        <script>
+          // Rendered via JS below
+        </script>
+      </div>
+    </div>
+
+  </div><!-- .plugin -->
+</div>
+
+<!-- ══════════════════════════════════════════════════════
+     ISSUES BREAKDOWN
+     ════════════════════════════════════════════════════ -->
+<div class="column">
+  <div class="ba-label before">IDENTIFIED ISSUES</div>
+  <div class="issues-list">
+
+    <div class="issue-item">
+      <div class="issue-num">1</div>
+      <div class="issue-body">
+        <h4>250px of dead vertical space</h4>
+        <p>The plugin is 600×600 but uses ~350px of controls. The resized() method leaves a blank void between Echo knobs and the keyboard.</p>
+        <span class="fix-badge">→ Resize to 580×490, remove the gap</span>
+      </div>
+    </div>
+
+    <div class="issue-item">
+      <div class="issue-num">2</div>
+      <div class="issue-body">
+        <h4>No SNES identity or visual theme</h4>
+        <p>A plugin emulating iconic 16-bit hardware should feel like that hardware. The current generic dark-green scheme could be any synth.</p>
+        <span class="fix-badge">→ Scanline BG, SNES button palette, pixel font</span>
+      </div>
+    </div>
+
+    <div class="issue-item">
+      <div class="issue-num">3</div>
+      <div class="issue-body">
+        <h4>Cryptic ADSR labels (AR / DR / SL / SR)</h4>
+        <p>These mirror hardware register names but confuse musicians. "SL" = Sustain Level is not obvious.</p>
+        <span class="fix-badge">→ Attack / Decay / Sustain / Release</span>
+      </div>
+    </div>
+
+    <div class="issue-item">
+      <div class="issue-num">4</div>
+      <div class="issue-body">
+        <h4>Voice meters show no per-voice pitch info</h4>
+        <p>The bars tell you amplitude only. Knowing which note each voice is playing is essential for understanding chord voicing.</p>
+        <span class="fix-badge">→ Add note name below each bar (e.g. "C4")</span>
+      </div>
+    </div>
+
+    <div class="issue-item">
+      <div class="issue-num">5</div>
+      <div class="issue-body">
+        <h4>No visual grouping / section headers</h4>
+        <p>ADSR and Echo controls float without labeled containers, making the layout feel random and unlearnable at a glance.</p>
+        <span class="fix-badge">→ Add "ADSR Envelope" and "Echo / FIR Reverb" panels</span>
+      </div>
+    </div>
+
+    <div class="issue-item">
+      <div class="issue-num">6</div>
+      <div class="issue-body">
+        <h4>No ADSR curve visualizer</h4>
+        <p>Every ADSR section in a synth plugin benefits from a live curve preview. Especially important here because SNES uses exponential curves, not linear — the shape matters.</p>
+        <span class="fix-badge">→ Add small envelope curve display</span>
+      </div>
+    </div>
+
+    <div class="issue-item">
+      <div class="issue-num">7</div>
+      <div class="issue-body">
+        <h4>"Inspect" dev tool is user-visible</h4>
+        <p>The melatonin inspector button should only appear in debug builds (#ifdef DEBUG), not in production UIs.</p>
+        <span class="fix-badge">→ Wrap in #if JUCE_DEBUG</span>
+      </div>
+    </div>
+
+    <div class="issue-item">
+      <div class="issue-num">8</div>
+      <div class="issue-body">
+        <h4>Echo Delay shows raw steps, not milliseconds</h4>
+        <p>"49" is meaningless without units. The SNES echo delay is in 16ms steps — "49" should read "784ms" or "~784ms".</p>
+        <span class="fix-badge">→ Custom valueToText lambda on echoDelaySlider_</span>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+  // Render piano keys
+  const piano = document.getElementById('piano');
+  const whites = [0,2,4,5,7,9,11, 12,14,16,17,19,21,23]; // 14 white keys (2 octaves)
+  const blackPositions = {1:0, 3:1, 6:3, 8:4, 10:5, 13:7, 15:8, 18:10, 20:11, 22:12};
+
+  piano.style.position = 'relative';
+  piano.style.height = '56px';
+
+  const wCount = whites.length;
+
+  whites.forEach((note, i) => {
+    const key = document.createElement('div');
+    key.className = 'piano-white';
+    if (note === 0 || note === 12) {
+      const lbl = document.createElement('div');
+      lbl.className = 'piano-octave-label';
+      lbl.textContent = note === 0 ? 'C4' : 'C5';
+      key.appendChild(lbl);
+    }
+    // Highlight C4, E4, G4 chord
+    if ([0, 4, 7].includes(note)) key.classList.add('active');
+    piano.appendChild(key);
+  });
+
+  // Add black keys
+  const totalW = piano.offsetWidth || 560;
+  const keyW = totalW / wCount;
+  Object.entries(blackPositions).forEach(([semitone, whiteIdx]) => {
+    const bk = document.createElement('div');
+    bk.className = 'piano-black';
+    bk.style.left = ((whiteIdx + 0.65) * keyW) + 'px';
+    bk.style.width = (keyW * 0.6) + 'px';
+    bk.style.top = '0';
+    piano.appendChild(bk);
+  });
+</script>
+</body>
+</html>

@@ -1,10 +1,10 @@
 #pragma once
-#include <juce_audio_basics/juce_audio_basics.h>
-#include "SnesVoiceState.h"
-#include "SnesSound.h"
 #include "SnesGaussian.h"
+#include "SnesSound.h"
+#include "SnesVoiceState.h"
 #include <atomic>
 #include <cmath>
+#include <juce_audio_basics/juce_audio_basics.h>
 
 class SnesVoice : public juce::SynthesiserVoice
 {
@@ -15,9 +15,7 @@ public:
 
     bool canPlaySound (juce::SynthesiserSound* sound) override;
 
-    void startNote (int midiNoteNumber, float velocity,
-                    juce::SynthesiserSound* sound,
-                    int currentPitchWheelPosition) override;
+    void startNote (int midiNoteNumber, float velocity, juce::SynthesiserSound* sound, int currentPitchWheelPosition) override;
 
     void stopNote (float velocity, bool allowTailOff) override;
 
@@ -25,21 +23,34 @@ public:
     void controllerMoved (int, int) override {}
 
     void renderNextBlock (juce::AudioBuffer<float>& outputBuffer,
-                          int startSample, int numSamples) override;
+        int startSample,
+        int numSamples) override;
 
-    // Called on message thread by VoiceMeterComponent (atomic read is safe)
+    // Called on message thread by VoiceMeterComponent (atomic reads are safe)
     float getEnvelopeLevel() const noexcept
     {
         return static_cast<float> (envelopeLevel_.load (std::memory_order_relaxed));
     }
 
+    SnesEnvState getEnvPhase() const noexcept
+    {
+        return static_cast<SnesEnvState> (envPhase_.load (std::memory_order_relaxed));
+    }
+
+    int getMidiNote() const noexcept
+    {
+        return midiNote_.load (std::memory_order_relaxed);
+    }
+
 private:
     SnesVoiceState state_;
     std::atomic<float> envelopeLevel_ { 0.0f };
+    std::atomic<int> envPhase_ { static_cast<int> (SnesEnvState::Release) };
+    std::atomic<int> midiNote_ { -1 };
 
-    float velocity_        = 1.0f;   // set on startNote, applied in render32kHz
-    int   basePitchReg_    = 0;      // pitchReg without pitch-bend
-    float pitchBendRatio_  = 1.0f;   // updated by pitchWheelMoved
+    float velocity_ = 1.0f; // set on startNote, applied in render32kHz
+    int basePitchReg_ = 0; // pitchReg without pitch-bend
+    float pitchBendRatio_ = 1.0f; // updated by pitchWheelMoved
 
     juce::LagrangeInterpolator resamplerL_;
     juce::LagrangeInterpolator resamplerR_;
@@ -47,7 +58,7 @@ private:
     static constexpr int kInternalBufSize = 4096;
     float internalBufL_[kInternalBufSize] {};
     float internalBufR_[kInternalBufSize] {};
-    int leftoverSamples_ = 0;   // unconsumed 32 kHz samples carried over from the previous block
+    int leftoverSamples_ = 0; // unconsumed 32 kHz samples carried over from the previous block
 
     bool voiceDied_ = false;
     float lastOutputL_ = 0.0f;

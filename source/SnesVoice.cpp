@@ -32,11 +32,11 @@ bool SnesVoice::canPlaySound (juce::SynthesiserSound* sound)
 // startNote
 // ---------------------------------------------------------------------------
 
-void SnesVoice::startNote (int midiNoteNumber, float velocity,
-                            juce::SynthesiserSound* sound, int currentPitchWheelPosition)
+void SnesVoice::startNote (int midiNoteNumber, float velocity, juce::SynthesiserSound* sound, int currentPitchWheelPosition)
 {
     auto* snesSound = dynamic_cast<SnesSound*> (sound);
-    if (snesSound == nullptr) return;
+    if (snesSound == nullptr)
+        return;
 
     velocity_ = velocity;
 
@@ -52,14 +52,11 @@ void SnesVoice::startNote (int midiNoteNumber, float velocity,
     envelopeLevel_.store (0.0f, std::memory_order_relaxed);
 
     basePitchReg_ = computePitchReg (midiNoteNumber,
-                                      snesSound->getSampleRate(),
-                                      snesSound->getRootNote());
+        snesSound->getSampleRate(),
+        snesSound->getRootNote());
     int pitch = std::clamp (static_cast<int> (basePitchReg_ * pitchBendRatio_), 0, 0x3FFF);
 
-    state_.keyOn (snesSound->getBrrData(), snesSound->getBrrSize(),
-                  snesSound->getLoopOffset(), pitch,
-                  snesSound->getAR(), snesSound->getDR(),
-                  snesSound->getSL(), snesSound->getSR());
+    state_.keyOn (snesSound->getBrrData(), snesSound->getBrrSize(), snesSound->getLoopOffset(), pitch, snesSound->getAR(), snesSound->getDR(), snesSound->getSL(), snesSound->getSR());
 }
 
 // ---------------------------------------------------------------------------
@@ -96,7 +93,8 @@ void SnesVoice::stopNote (float, bool allowTailOff)
 // ---------------------------------------------------------------------------
 
 void SnesVoice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer,
-                                  int startSample, int numSamples)
+    int startSample,
+    int numSamples)
 {
     if (!isVoiceActive() || state_.brrData == nullptr)
         return;
@@ -104,12 +102,13 @@ void SnesVoice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer,
     // Apply current pitch-bend ratio each block
     state_.pitchReg = std::clamp (static_cast<int> (basePitchReg_ * pitchBendRatio_), 0, 0x3FFF);
 
-    double hostRate   = getSampleRate();
-    double speedRatio = 32000.0 / hostRate;   // ratio < 1 for typical host rates
+    double hostRate = getSampleRate();
+    double speedRatio = 32000.0 / hostRate; // ratio < 1 for typical host rates
 
     // How many new 32 kHz samples we need on top of whatever is already buffered
     int n32k = static_cast<int> (std::ceil (numSamples * speedRatio)) + 8 - leftoverSamples_;
-    if (n32k < 0) n32k = 0;
+    if (n32k < 0)
+        n32k = 0;
     if (leftoverSamples_ + n32k > kInternalBufSize)
         n32k = kInternalBufSize - leftoverSamples_;
 
@@ -131,7 +130,8 @@ void SnesVoice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer,
 
     // Track how many 32 kHz samples were consumed and shift any remainder to front
     // (consumed comes from the L resampler return value; R consumes the same amount)
-    if (consumed > totalAvailable) consumed = totalAvailable;
+    if (consumed > totalAvailable)
+        consumed = totalAvailable;
     leftoverSamples_ = totalAvailable - consumed;
     if (leftoverSamples_ > 0)
     {
@@ -142,7 +142,9 @@ void SnesVoice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer,
     addTransitionToOutput (outL, outR, numSamples);
 
     envelopeLevel_.store (static_cast<float> (state_.envx) / 2047.0f,
-                          std::memory_order_relaxed);
+        std::memory_order_relaxed);
+    envPhase_.store (static_cast<int> (state_.envState), std::memory_order_relaxed);
+    midiNote_.store (getCurrentlyPlayingNote(), std::memory_order_relaxed);
 
     if (voiceDied_)
     {
@@ -157,7 +159,7 @@ void SnesVoice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer,
 
 int SnesVoice::computePitchReg (int midiNote, double brrSampleRate, int rootNote) const
 {
-    double freq     = 440.0 * std::pow (2.0, (midiNote - 69) / 12.0);
+    double freq = 440.0 * std::pow (2.0, (midiNote - 69) / 12.0);
     double rootFreq = 440.0 * std::pow (2.0, (rootNote - 69) / 12.0);
     // $1000 = playback at brrSampleRate. Scale by frequency ratio.
     double pitchD = (brrSampleRate / 32000.0) * 0x1000 * (freq / rootFreq);
@@ -195,12 +197,12 @@ void SnesVoice::decodeBrrNibble()
         }
 
         uint8_t header = s.brrData[s.memPtr];
-        s.range    = header >> 4;
-        s.filter   = (header >> 2) & 3;
+        s.range = header >> 4;
+        s.filter = (header >> 2) & 3;
         s.loopFlag = (header >> 1) & 1;
-        s.endFlag  =  header & 1;
+        s.endFlag = header & 1;
         s.memPtr++;
-        s.headerCnt = 16;   // 16 nibbles = 16 samples per 9-byte block
+        s.headerCnt = 16; // 16 nibbles = 16 samples per 9-byte block
         s.half = 0;
     }
 
@@ -231,7 +233,7 @@ void SnesVoice::decodeBrrNibble()
     if (s.range <= 12)
         samp = (samp << s.range) >> 1;
     else
-        samp = (samp >> 3) & ~0x7FF;  // range > 12: clamp behaviour per hardware
+        samp = (samp >> 3) & ~0x7FF; // range > 12: clamp behaviour per hardware
 
     // Retrieve previous two decoded samples from ring buffer for IIR filter
     int p1 = s.sampleBuf[(s.bufOffset - 1 + 12) % 12];
@@ -273,8 +275,8 @@ void SnesVoice::decodeBrrNibble()
         {
             if (s.loopFlag && s.loopOffset < s.brrSize)
             {
-                s.memPtr    = s.loopOffset;
-                s.headerCnt = 0;   // will re-read header on next call
+                s.memPtr = s.loopOffset;
+                s.headerCnt = 0; // will re-read header on next call
             }
             else
             {
@@ -308,7 +310,7 @@ int SnesVoice::gaussianInterp() const
     int idx = (s.gaussOffset >> 4) & 0xFF;
 
     // 4-tap Gaussian blend — ring buffer read-back from current write head
-    int off = s.bufOffset;  // write head; newest sample is at off-1
+    int off = s.bufOffset; // write head; newest sample is at off-1
 
     int s0 = s.sampleBuf[(off - 4 + 12) % 12];
     int s1 = s.sampleBuf[(off - 3 + 12) % 12];
@@ -316,10 +318,10 @@ int SnesVoice::gaussianInterp() const
     int s3 = s.sampleBuf[(off - 1 + 12) % 12];
 
     int out = (static_cast<int> (g[0x0FF - idx]) * s0) >> 11;
-    out    += (static_cast<int> (g[0x1FF - idx]) * s1) >> 11;
-    out    += (static_cast<int> (g[0x100 + idx]) * s2) >> 11;
-    out     = static_cast<int16_t> (out);  // hardware clips intermediate value here
-    out    += (static_cast<int> (g[0x000 + idx]) * s3) >> 11;
+    out += (static_cast<int> (g[0x1FF - idx]) * s1) >> 11;
+    out += (static_cast<int> (g[0x100 + idx]) * s2) >> 11;
+    out = static_cast<int16_t> (out); // hardware clips intermediate value here
+    out += (static_cast<int> (g[0x000 + idx]) * s3) >> 11;
 
     return std::clamp (out, -32768, 32767);
 }
@@ -342,7 +344,11 @@ bool SnesVoice::tickEnvelope()
     if (s.envState == SnesEnvState::Release)
     {
         s.envx -= 8;
-        if (s.envx <= 0) { s.envx = 0; return false; }
+        if (s.envx <= 0)
+        {
+            s.envx = 0;
+            return false;
+        }
         return true;
     }
 
@@ -365,7 +371,7 @@ bool SnesVoice::tickEnvelope()
             rate = 31 - s.sr;
             break;
         case SnesEnvState::Release:
-            break;  // handled above — unreachable here
+            break; // handled above — unreachable here
     }
 
     // Rate gate: only update every ENVCNT[rate] ticks
@@ -385,7 +391,7 @@ bool SnesVoice::tickEnvelope()
                 s.envx += 32;
             if (s.envx >= 2047)
             {
-                s.envx     = 2047;
+                s.envx = 2047;
                 s.envState = SnesEnvState::Decay;
             }
             break;
@@ -400,11 +406,15 @@ bool SnesVoice::tickEnvelope()
         case SnesEnvState::Sustain:
             s.envx--;
             s.envx -= s.envx >> 8;
-            if (s.envx <= 0) { s.envx = 0; return false; }
+            if (s.envx <= 0)
+            {
+                s.envx = 0;
+                return false;
+            }
             break;
 
         case SnesEnvState::Release:
-            break;  // unreachable here
+            break; // unreachable here
     }
 
     return true;
@@ -460,7 +470,8 @@ void SnesVoice::render32kHz (int nSamples)
         {
             s.gaussOffset -= 0x1000;
             decodeBrrNibble();
-            if (voiceDied_) break;
+            if (voiceDied_)
+                break;
         }
 
         if (voiceDied_)
@@ -503,7 +514,7 @@ void SnesVoice::resetVoiceState (bool keepTransition) noexcept
     lastOutputL_ = 0.0f;
     lastOutputR_ = 0.0f;
 
-    if (! keepTransition)
+    if (!keepTransition)
     {
         transitionL_ = 0.0f;
         transitionR_ = 0.0f;
@@ -514,8 +525,8 @@ void SnesVoice::resetVoiceState (bool keepTransition) noexcept
 void SnesVoice::addTransitionToOutput (float* outL, float* outR, int numSamples) noexcept
 {
     for (int sampleIndex = 0;
-         sampleIndex < numSamples && transitionSamplesRemaining_ > 0;
-         ++sampleIndex)
+        sampleIndex < numSamples && transitionSamplesRemaining_ > 0;
+        ++sampleIndex)
     {
         const auto currentTransitionL = transitionL_;
         const auto currentTransitionR = transitionR_;

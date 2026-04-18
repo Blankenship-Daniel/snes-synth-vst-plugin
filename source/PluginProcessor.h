@@ -48,6 +48,8 @@ public:
     // Called by PluginEditor to wire up voice meters and virtual keyboard
     juce::MidiKeyboardState& getKeyboardState() noexcept { return keyboardState_; }
     float getVoiceLevel (int voiceIndex) const noexcept;
+    SnesEnvState getVoicePhase (int voiceIndex) const noexcept;
+    int getVoiceNote (int voiceIndex) const noexcept;
     juce::AudioProcessorValueTreeState& getApvts() noexcept { return apvts_; }
 
     // Load BRR samples from an SPC file and replace the current sound bank.
