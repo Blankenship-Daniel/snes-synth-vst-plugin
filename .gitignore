@@ -28,5 +28,13 @@ cmake-build-debug
 cmake-build-release
 cmake-build-relwithdebinfo
 packaging/Output/*
+
+# Xcode build output (cmake -G Xcode → build/)
+build/
+
+# Xcode user-specific state
+*.xcuserstate
+xcuserdata/
+
 # Reference implementations (local only)
 reference/
