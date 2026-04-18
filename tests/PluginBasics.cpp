@@ -30,17 +30,6 @@ float renderBlock (PluginProcessor& plugin, juce::MidiBuffer midiMessages, int s
     return buffer.getMagnitude (0, sampleCount);
 }
 
-SnesSound makeTestSound()
-{
-    return SnesSound (reinterpret_cast<const uint8_t*> (BinaryData::snes_ep_brr),
-                      BinaryData::snes_ep_brrSize,
-                      57,
-                      14080.0,
-                      15,
-                      0,
-                      0,
-                      26);
-}
 } // namespace
 
 TEST_CASE ("Plugin instance", "[instance]")
@@ -116,46 +105,60 @@ TEST_CASE ("Plugin editor can be created", "[editor]")
 
 TEST_CASE ("SnesVoice envelope level rises on note-on and resets on hard stop", "[voice]")
 {
-    auto sound = makeTestSound();
+    juce::Synthesiser synth;
+    synth.setCurrentPlaybackSampleRate (48000.0);
+    auto* voice = new SnesVoice();
+    synth.addVoice (voice); // synth takes ownership; keep observer ptr
+    synth.addSound (new SnesSound (
+        reinterpret_cast<const uint8_t*> (BinaryData::snes_ep_brr),
+        BinaryData::snes_ep_brrSize, 57, 14080.0, 15, 0, 0, 26));
 
-    SnesVoice voice;
-    voice.setCurrentPlaybackSampleRate (48000.0);
+    CHECK (voice->getEnvelopeLevel() == Catch::Approx (0.0f));
 
-    CHECK (voice.getEnvelopeLevel() == Catch::Approx (0.0f));
-
-    voice.startNote (60, 1.0f, &sound, 0);
+    juce::MidiBuffer noteOn;
+    noteOn.addEvent (juce::MidiMessage::noteOn (1, 60, static_cast<juce::uint8> (100)), 0);
 
     juce::AudioBuffer<float> buf (2, 512);
     buf.clear();
-    voice.renderNextBlock (buf, 0, buf.getNumSamples());
+    synth.renderNextBlock (buf, noteOn, 0, buf.getNumSamples());
 
     // ar=15 is the fastest attack — level should have risen after one block
-    CHECK (voice.getEnvelopeLevel() > 0.0f);
+    CHECK (voice->getEnvelopeLevel() > 0.0f);
 
     // Hard stop must clear the envelope immediately
-    voice.stopNote (0.0f, false);
-    CHECK (voice.getEnvelopeLevel() == Catch::Approx (0.0f));
+    synth.allNotesOff (0, false); // allowTailOff=false → immediate reset
+    CHECK (voice->getEnvelopeLevel() == Catch::Approx (0.0f));
 }
 
 TEST_CASE ("SnesVoice does not double mono output", "[voice]")
 {
-    auto sound = makeTestSound();
+    // Two identical synths — one outputs stereo, one outputs mono.
+    // Channel-0 magnitude must match; if renderNextBlock doubled the signal
+    // into the single mono channel, the mono magnitude would be ~2x higher.
+    juce::MidiBuffer noteOn;
+    noteOn.addEvent (juce::MidiMessage::noteOn (1, 60, static_cast<juce::uint8> (100)), 0);
 
-    SnesVoice stereoVoice;
-    stereoVoice.setCurrentPlaybackSampleRate (48000.0);
-    stereoVoice.startNote (60, 1.0f, &sound, 0);
+    juce::Synthesiser stereoSynth;
+    stereoSynth.setCurrentPlaybackSampleRate (48000.0);
+    stereoSynth.addVoice (new SnesVoice());
+    stereoSynth.addSound (new SnesSound (
+        reinterpret_cast<const uint8_t*> (BinaryData::snes_ep_brr),
+        BinaryData::snes_ep_brrSize, 57, 14080.0, 15, 0, 0, 26));
 
     juce::AudioBuffer<float> stereoBuffer (2, 256);
     stereoBuffer.clear();
-    stereoVoice.renderNextBlock (stereoBuffer, 0, stereoBuffer.getNumSamples());
+    stereoSynth.renderNextBlock (stereoBuffer, noteOn, 0, stereoBuffer.getNumSamples());
 
-    SnesVoice monoVoice;
-    monoVoice.setCurrentPlaybackSampleRate (48000.0);
-    monoVoice.startNote (60, 1.0f, &sound, 0);
+    juce::Synthesiser monoSynth;
+    monoSynth.setCurrentPlaybackSampleRate (48000.0);
+    monoSynth.addVoice (new SnesVoice());
+    monoSynth.addSound (new SnesSound (
+        reinterpret_cast<const uint8_t*> (BinaryData::snes_ep_brr),
+        BinaryData::snes_ep_brrSize, 57, 14080.0, 15, 0, 0, 26));
 
     juce::AudioBuffer<float> monoBuffer (1, 256);
     monoBuffer.clear();
-    monoVoice.renderNextBlock (monoBuffer, 0, monoBuffer.getNumSamples());
+    monoSynth.renderNextBlock (monoBuffer, noteOn, 0, monoBuffer.getNumSamples());
 
     CHECK (monoBuffer.getMagnitude (0, monoBuffer.getNumSamples())
            == Catch::Approx (stereoBuffer.getMagnitude (0, stereoBuffer.getNumSamples())).margin (0.0005f));

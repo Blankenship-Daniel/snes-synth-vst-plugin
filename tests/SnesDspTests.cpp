@@ -12,17 +12,43 @@
 
 namespace
 {
-SnesSound makeTestSound()
+// Owns a Synthesiser with a single SnesVoice and SnesSound so that tests
+// drive the voice through the Synthesiser contract (which sets currentlyPlayingNote
+// and makes isVoiceActive() work correctly).
+struct VoiceHarness
 {
-    return SnesSound (reinterpret_cast<const uint8_t*> (BinaryData::snes_ep_brr),
-                      BinaryData::snes_ep_brrSize,
-                      57,
-                      14080.0,
-                      15,  // ar — fastest attack
-                      7,   // dr
-                      7,   // sl
-                      26); // sr
-}
+    juce::Synthesiser synth;
+    SnesVoice* voice; // observer ptr — synth owns via OwnedArray
+
+    explicit VoiceHarness (double sampleRate = 48000.0)
+    {
+        voice = new SnesVoice();
+        synth.addVoice (voice);
+        synth.addSound (new SnesSound (
+            reinterpret_cast<const uint8_t*> (BinaryData::snes_ep_brr),
+            BinaryData::snes_ep_brrSize,
+            57, 14080.0,
+            15, 7, 7, 26)); // ar=15 fastest attack; dr/sl/sr standard
+        synth.setCurrentPlaybackSampleRate (sampleRate);
+    }
+
+    // Render one block, optionally with a note-on at offset 0.
+    juce::AudioBuffer<float> render (int numSamples = 512, int noteOn = -1, int noteOff = -1)
+    {
+        juce::MidiBuffer midi;
+        if (noteOn >= 0)
+            midi.addEvent (juce::MidiMessage::noteOn (1, noteOn, static_cast<juce::uint8> (100)), 0);
+        if (noteOff >= 0)
+            midi.addEvent (juce::MidiMessage::noteOff (1, noteOff), 0);
+
+        juce::AudioBuffer<float> buf (2, numSamples);
+        buf.clear();
+        synth.renderNextBlock (buf, midi, 0, numSamples);
+        return buf;
+    }
+
+    void allNotesOff() { synth.allNotesOff (0, false); }
+};
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -36,13 +62,16 @@ TEST_CASE ("SnesGaussian table has 512 entries", "[dsp][gaussian]")
     CHECK (tableSize == 512);
 }
 
-TEST_CASE ("SnesGaussian table is symmetric around midpoint", "[dsp][gaussian]")
+TEST_CASE ("SnesGaussian table has known boundary values", "[dsp][gaussian]")
 {
-    // The SNES Gaussian table is not strictly symmetric, but the two halves
-    // used for interpolation (low half [0..255] and high half [256..511]) should
-    // have the same peak near index 255/256.
+    // Verify specific values extracted from the authoritative Snes9x table.
+    // g[0]=0 and g[511]=500 are the exact first and last entries.
+    // The peak (568) lies in the upper half — the table is NOT symmetric.
     const auto& g = SnesGaussian::table;
-    CHECK (g[255] == g[256]);
+    CHECK (g[0]   == 0);
+    CHECK (g[255] == 351);
+    CHECK (g[256] == 354);
+    CHECK (g[511] == 500);
 }
 
 TEST_CASE ("SnesGaussian table peaks near the midpoint", "[dsp][gaussian]")
@@ -78,7 +107,8 @@ TEST_CASE ("SnesVoiceState reset zeroes all fields", "[dsp][state]")
 
 TEST_CASE ("SnesVoiceState keyOn sets Attack state and pre-warms Gaussian offset", "[dsp][state]")
 {
-    auto sound = makeTestSound();
+    SnesSound sound (reinterpret_cast<const uint8_t*> (BinaryData::snes_ep_brr),
+                     BinaryData::snes_ep_brrSize, 57, 14080.0, 15, 7, 7, 26);
 
     SnesVoiceState s;
     s.keyOn (sound.getBrrData(), sound.getBrrSize(), sound.getLoopOffset(),
@@ -88,8 +118,10 @@ TEST_CASE ("SnesVoiceState keyOn sets Attack state and pre-warms Gaussian offset
     CHECK (s.envx       == 0);
     CHECK (s.brrData    == sound.getBrrData());
     CHECK (s.pitchReg   == 0x800);
-    // gaussOffset is pre-loaded to 3 * 0x1000 (SNES warm-up)
-    CHECK (s.gaussOffset == 3 * 0x1000);
+    // gaussOffset is pre-loaded to (3*0x1000 - pitchReg) so that after the
+    // first pitchReg increment in the render loop it reaches exactly 3*0x1000,
+    // firing 3 BRR warm-up decodes before the first output sample.
+    CHECK (s.gaussOffset == 3 * 0x1000 - 0x800);
 }
 
 TEST_CASE ("SnesVoiceState keyOff transitions to Release", "[dsp][state]")
@@ -112,66 +144,41 @@ TEST_CASE ("SnesVoiceState ENVCNT table has 32 entries and first entry is zero",
 
 TEST_CASE ("SnesVoice produces non-zero audio when active", "[dsp][voice]")
 {
-    auto sound = makeTestSound();
-
-    SnesVoice voice;
-    voice.setCurrentPlaybackSampleRate (48000.0);
-    voice.startNote (60, 1.0f, &sound, 8192);
-
-    juce::AudioBuffer<float> buf (2, 512);
-    buf.clear();
-    voice.renderNextBlock (buf, 0, buf.getNumSamples());
-
+    VoiceHarness h;
+    auto buf = h.render (512, 60);
     CHECK (buf.getMagnitude (0, buf.getNumSamples()) > 0.0f);
 }
 
 TEST_CASE ("SnesVoice envelope level is zero before playback and rises after note-on", "[dsp][voice]")
 {
-    auto sound = makeTestSound();
+    VoiceHarness h;
+    CHECK (h.voice->getEnvelopeLevel() == Catch::Approx (0.0f));
 
-    SnesVoice voice;
-    voice.setCurrentPlaybackSampleRate (48000.0);
-
-    CHECK (voice.getEnvelopeLevel() == Catch::Approx (0.0f));
-
-    voice.startNote (60, 1.0f, &sound, 8192);
-
-    juce::AudioBuffer<float> buf (2, 512);
-    buf.clear();
-    voice.renderNextBlock (buf, 0, buf.getNumSamples());
+    h.render (512, 60); // note-on triggers during this block
 
     // With ar=15 (fastest attack), envelope should have risen above zero
-    CHECK (voice.getEnvelopeLevel() > 0.0f);
+    CHECK (h.voice->getEnvelopeLevel() > 0.0f);
 }
 
 TEST_CASE ("SnesVoice decays to silence after note-off", "[dsp][voice]")
 {
-    auto sound = makeTestSound();
+    VoiceHarness h;
 
-    SnesVoice voice;
-    voice.setCurrentPlaybackSampleRate (48000.0);
-    voice.startNote (60, 1.0f, &sound, 8192);
+    // Let envelope reach sustain
+    h.render (512, 60);
+    for (int i = 0; i < 19; ++i)
+        h.render (512);
 
-    juce::AudioBuffer<float> buf (2, 512);
+    // Note-off — triggers Release phase
+    h.render (512, -1, 60);
 
-    // Render several blocks to let the envelope reach sustain
-    for (int i = 0; i < 20; ++i)
-    {
-        buf.clear();
-        voice.renderNextBlock (buf, 0, buf.getNumSamples());
-    }
-
-    voice.stopNote (0.0f, true); // allowTailOff = true → triggers release
-
-    // Render many blocks; the envelope should eventually fall to zero
+    // Render until voice becomes inactive or we exceed budget
     float lastMag = 1.0f;
     for (int block = 0; block < 200; ++block)
     {
-        buf.clear();
-        voice.renderNextBlock (buf, 0, buf.getNumSamples());
+        auto buf = h.render (512);
         lastMag = buf.getMagnitude (0, buf.getNumSamples());
-
-        if (!voice.isVoiceActive())
+        if (!h.voice->isVoiceActive())
             break;
     }
 
@@ -180,43 +187,44 @@ TEST_CASE ("SnesVoice decays to silence after note-off", "[dsp][voice]")
 
 TEST_CASE ("SnesVoice hard stop silences immediately and does not leave voice active", "[dsp][voice]")
 {
-    auto sound = makeTestSound();
+    VoiceHarness h;
+    h.render (512, 60); // note-on
 
-    SnesVoice voice;
-    voice.setCurrentPlaybackSampleRate (48000.0);
-    voice.startNote (60, 1.0f, &sound, 8192);
+    h.allNotesOff(); // allowTailOff=false → immediate stop
 
-    juce::AudioBuffer<float> buf (2, 512);
-    buf.clear();
-    voice.renderNextBlock (buf, 0, buf.getNumSamples());
-
-    // Hard stop: allowTailOff = false
-    voice.stopNote (0.0f, false);
-
-    CHECK_FALSE (voice.isVoiceActive());
+    CHECK_FALSE (h.voice->isVoiceActive());
 }
 
 TEST_CASE ("SnesVoice mono output matches stereo left channel magnitude", "[dsp][voice]")
 {
-    // Re-verify the mono/stereo equivalence already tested in PluginBasics,
-    // this time driven through a single voice at the DSP layer.
-    auto sound = makeTestSound();
+    // Re-verify the mono/stereo equivalence: if renderNextBlock doubled the signal
+    // into the single mono channel, the mono magnitude would be ~2x higher.
+    juce::MidiBuffer noteOn;
+    noteOn.addEvent (juce::MidiMessage::noteOn (1, 60, static_cast<juce::uint8> (100)), 0);
 
-    SnesVoice stereoVoice;
-    stereoVoice.setCurrentPlaybackSampleRate (48000.0);
-    stereoVoice.startNote (60, 1.0f, &sound, 8192);
+    // Stereo synth
+    juce::Synthesiser stereoSynth;
+    stereoSynth.setCurrentPlaybackSampleRate (48000.0);
+    stereoSynth.addVoice (new SnesVoice());
+    stereoSynth.addSound (new SnesSound (
+        reinterpret_cast<const uint8_t*> (BinaryData::snes_ep_brr),
+        BinaryData::snes_ep_brrSize, 57, 14080.0, 15, 7, 7, 26));
 
     juce::AudioBuffer<float> stereoBuf (2, 256);
     stereoBuf.clear();
-    stereoVoice.renderNextBlock (stereoBuf, 0, stereoBuf.getNumSamples());
+    stereoSynth.renderNextBlock (stereoBuf, noteOn, 0, 256);
 
-    SnesVoice monoVoice;
-    monoVoice.setCurrentPlaybackSampleRate (48000.0);
-    monoVoice.startNote (60, 1.0f, &sound, 8192);
+    // Mono synth
+    juce::Synthesiser monoSynth;
+    monoSynth.setCurrentPlaybackSampleRate (48000.0);
+    monoSynth.addVoice (new SnesVoice());
+    monoSynth.addSound (new SnesSound (
+        reinterpret_cast<const uint8_t*> (BinaryData::snes_ep_brr),
+        BinaryData::snes_ep_brrSize, 57, 14080.0, 15, 7, 7, 26));
 
     juce::AudioBuffer<float> monoBuf (1, 256);
     monoBuf.clear();
-    monoVoice.renderNextBlock (monoBuf, 0, monoBuf.getNumSamples());
+    monoSynth.renderNextBlock (monoBuf, noteOn, 0, 256);
 
     CHECK (monoBuf.getMagnitude (0, monoBuf.getNumSamples())
            == Catch::Approx (stereoBuf.getMagnitude (0, stereoBuf.getNumSamples())).margin (0.0005f));
@@ -224,42 +232,29 @@ TEST_CASE ("SnesVoice mono output matches stereo left channel magnitude", "[dsp]
 
 TEST_CASE ("SnesVoice pitch register shifts playback frequency", "[dsp][voice]")
 {
-    // Playing an octave up (note 72 vs 60) should produce a higher-frequency
-    // signal.  We verify this indirectly: the higher pitch advances the BRR
-    // decoder faster, so the period of the output is shorter.  We detect this
-    // by counting zero-crossings: an octave up should yield roughly 2x more.
-    auto sound = makeTestSound();
-
-    auto countZeroCrossings = [&] (int midiNote) -> int
+    // Playing a higher note should produce more zero-crossings per block
+    // (shorter period = higher frequency).
+    auto countZeroCrossings = [] (int midiNote) -> int
     {
-        SnesVoice voice;
-        voice.setCurrentPlaybackSampleRate (48000.0);
-        voice.startNote (midiNote, 1.0f, &sound, 8192);
+        VoiceHarness h;
 
-        constexpr int kBlocks = 4;
-        constexpr int kBlockSize = 512;
-        juce::AudioBuffer<float> buf (2, kBlockSize);
+        // Fire note-on and render several blocks to let the envelope settle
+        h.render (512, midiNote);
+        for (int b = 1; b < 4; ++b)
+            h.render (512);
 
-        // Render a few blocks to let the envelope settle out of attack
-        for (int b = 0; b < kBlocks; ++b)
-        {
-            buf.clear();
-            voice.renderNextBlock (buf, 0, kBlockSize);
-        }
-
+        auto buf = h.render (512); // sample this block
         const float* ch = buf.getReadPointer (0);
         int crossings = 0;
-        for (int i = 1; i < kBlockSize; ++i)
+        for (int i = 1; i < 512; ++i)
             if ((ch[i - 1] < 0.0f) != (ch[i] < 0.0f))
                 ++crossings;
-
         return crossings;
     };
 
-    const int crossingsLow  = countZeroCrossings (57);   // root note
-    const int crossingsHigh = countZeroCrossings (69);   // octave up
+    const int crossingsLow  = countZeroCrossings (57); // root note (A3)
+    const int crossingsHigh = countZeroCrossings (69); // octave up (A4)
 
-    // Higher pitch → more zero crossings.  Allow wide margin for imperfect
-    // stationarity across the block, but the direction must be correct.
+    // Higher pitch → more zero crossings.
     CHECK (crossingsHigh > crossingsLow);
 }
