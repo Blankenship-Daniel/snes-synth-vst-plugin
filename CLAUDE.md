@@ -22,8 +22,12 @@ cmake --build build --config Debug --target SnesSynth_AU
 # Build all formats
 cmake --build build --config Debug
 
-# Run tests
+# Run all tests
 ctest --test-dir build --verbose --output-on-failure -C Debug
+
+# Run a single test by name (Catch2 tag or substring)
+./build/Debug/Tests "[gaussian]"
+./build/Debug/Tests "SnesVoice produces non-zero"
 
 # Validate AU plugin (aumu = Music Device / instrument type)
 auval -v aumu Sn01 Snes
@@ -54,13 +58,31 @@ BRR Decode → Gaussian Interpolation → ADSR Envelope → Stereo Volume → [S
 
 **Sample rate**: DSP runs internally at 32,000 Hz. Resample output to host rate (44.1/48 kHz).
 
-## Plugin Structure
+## Source Map
 
-The main plugin entry points are `source/PluginProcessor.cpp` and `source/PluginEditor.cpp`. SNES DSP implementation classes will live alongside them in `source/`.
+| File | Role |
+|---|---|
+| `SnesVoiceState.h/.cpp` | Pure SNES DSP state (no JUCE): BRR decoder fields, Gaussian offset, ADSR registers, ENVCNT table |
+| `SnesVoice.h/.cpp` | JUCE `SynthesiserVoice`: drives `SnesVoiceState`, does 32 kHz render + Lagrange resampling to host rate |
+| `SnesSound.h` | JUCE `SynthesiserSound`: wraps BRR data; indexed vs. unindexed selection for built-in vs. SPC-loaded sounds |
+| `SnesGaussian.h` | 512-entry Gaussian coefficient table (exact Snes9x values) |
+| `SnesEchoProcessor.h` | 8-tap FIR echo/reverb; runs at host rate after voice mix |
+| `SpcLoader.h/.cpp` | Parses raw `.spc` file bytes and extracts BRR samples + ADSR from the DSP register snapshot |
+| `PluginProcessor.h/.cpp` | Owns `juce::Synthesiser` (8 `SnesVoice`s), `SnesEchoProcessor`, APVTS, SPC loading |
+| `PluginEditor.h/.cpp` | SNES-themed UI: voice meters, ADSR controls, echo controls, SPC load button, virtual keyboard |
+| `AdsrCurveComponent.h` | Draws live ADSR envelope curve; reads APVTS parameters directly |
+| `AdsrPresetComponent.h` | Preset strip (e.g. "Ambient", "Pluck") that writes ADSR params into APVTS |
+| `VoiceMeterComponent.h` | 8-voice activity meters; reads `envelopeLevel_` atomics on timer callback |
 
 **SharedCode**: All source in `source/` compiles into an `INTERFACE` library that links to both the plugin target and the Tests target — this avoids ODR violations when the same code is tested.
 
-**Assets**: Any files placed in `assets/` are automatically embedded as binary data via `juce_add_binary_data` and accessible via the `BinaryData` namespace.
+**Assets**: `assets/snes_ep.brr` and `assets/snes_organ.brr` are the two built-in sounds. Any file placed in `assets/` is automatically embedded via `juce_add_binary_data` and accessible as `BinaryData::name` and `BinaryData::nameSize`.
+
+**APVTS parameter IDs**: `"ar"`, `"dr"`, `"sl"`, `"sr"` (ADSR, integer 0–15/7/7/31), `"echoMix"`, `"echoDelay"`, `"echoFeedback"`, `"sampleSelect"` (combo box).
+
+**SPC loading**: `PluginProcessor::loadFromSpc()` calls `SpcLoader::parse()`, populates `spcSamples_`, and replaces all synth sounds with `SnesSound` objects built from each extracted `SpcSample`. Call from the message thread only. After loading, `setSpcSampleIndex(i)` switches the active sample.
+
+**Debug UI**: In Debug builds, an "Inspect" button in the editor opens `melatonin::Inspector` for component tree inspection.
 
 ## Realtime Safety
 
