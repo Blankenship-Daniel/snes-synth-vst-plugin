@@ -1,55 +1,82 @@
-![PAMPLEJUCE](assets/images/pamplejuce.png)
-[![](https://github.com/sudara/pamplejuce/actions/workflows/build_and_test.yml/badge.svg)](https://github.com/sudara/pamplejuce/actions)
+# SNES Synth
 
-Pamplejuce is a ~~template~~ lifestyle for creating and building JUCE plugins in 2026.
+An Audio Unit plugin project aimed at emulating the Super Nintendo's S-DSP audio chip. The current codebase ships a small MIDI-playable prototype so the plugin is usable while the SNES-accurate DSP path is still being built out.
 
-Out-of-the-box, it:
+## Current Status
 
-1. Runs C++23
-2. Uses JUCE 8.x as a git submodule (tracking develop).
-3. Uses CPM for dependency management.
-3. Relies on CMake 3.25 and higher for cross-platform building.
-4. Has [Catch2](https://github.com/catchorg/Catch2) v3.7.1 for the test framework and runner.
-5. Includes a `Tests` target and a `Benchmarks` target with examples to get started quickly.
-6. Has [Melatonin Inspector](https://github.com/sudara/melatonin_inspector) installed as a JUCE module to help relieve headaches when building plugin UI.
+Implemented today:
 
-It also has integration with GitHub Actions, specifically:
+- **8-voice MIDI prototype** using a lightweight internal voice engine
+- **Realtime-safe audio rendering** with no allocations in `processBlock`
+- **Persisted output level** stored through `AudioProcessorValueTreeState`
+- **AU, VST3, CLAP, and standalone builds** through JUCE + Pamplejuce
 
-1. Building and testing cross-platform (linux, macOS, Windows) binaries
-2. Running tests and benchmarks in CI
-3. Running [pluginval](http://github.com/tracktion/pluginval) 1.x against the binaries for plugin validation
-4. Config for [installing Intel IPP](https://www.intel.com/content/www/us/en/developer/tools/oneapi/ipp.html)
-5. [Code signing and notarization on macOS](https://melatonin.dev/blog/how-to-code-sign-and-notarize-macos-audio-plugins-in-ci/)
-6. [Windows code signing via Azure Trusted Signing](https://melatonin.dev/blog/code-signing-on-windows-with-azure-trusted-signing/)
+Planned SNES-accurate work:
 
-It also contains:
+- **BRR decoding** for native SNES sample playback
+- **Gaussian interpolation** matching the hardware coefficient table
+- **Hardware-style ADSR and gain envelopes**
+- **Echo / FIR reverb** with SNES-style delay and feedback behavior
+- **32 kHz internal DSP clock** with host-rate resampling
 
-1. A `.gitignore` for all platforms.
-2. A `.clang-format` file for keeping code tidy.
-3. A `VERSION` file that will propagate through JUCE and your app.
-4. A ton of useful comments and options around the CMake config.
+## Requirements
 
-## How does this all work at a high level?
+- macOS (Apple Silicon or Intel)
+- Xcode 14+
+- CMake 3.25+
+- Logic Pro, GarageBand, or any AU-compatible DAW
 
-Check out the [official Pamplejuce documentation](https://melatonin.dev/manuals/pamplejuce/how-does-this-all-work/).
+## Building
 
-[![Arc - 2024-10-01 51@2x](https://github.com/user-attachments/assets/01d19d2d-fbac-481f-8cec-e9325b2abe57)](https://melatonin.dev/manuals/pamplejuce/how-does-this-all-work/)
+```bash
+# Clone with submodules (JUCE, melatonin_inspector, clap-juce-extensions)
+git clone --recurse-submodules https://github.com/YOUR_USERNAME/snes-synth.git
+cd snes-synth
 
-## Setting up for YOUR project
+# Configure
+cmake -B build -G Xcode
 
-This is a template repo!
+# Build the AU plugin
+cmake --build build --config Debug --target SnesSynth_AU
+```
 
-That means you can click "[Use this template](https://github.com/sudara/pamplejuce/generate)" here or at the top of the page to get your own copy (not fork) of the repo. Then you can make it private or keep it public, up to you.
+The plugin is automatically copied to `~/Library/Audio/Plug-Ins/Components/` after each build.
 
-Then check out the [documentation](https://melatonin.dev/manuals/pamplejuce/setting-your-project-up/) so you know what to tweak. 
+## Plugin Formats
 
-> [!NOTE]
-> Tests will immediately run and fail (go red) until you [set up code signing](https://melatonin.dev/manuals/pamplejuce/getting-started/code-signing/).
+| Format | Status |
+|--------|--------|
+| AU (Audio Units) | ✅ Logic Pro, GarageBand |
+| VST3 | ✅ Ableton, Reaper, Cubase |
+| CLAP | ✅ Bitwig, Reaper |
+| Standalone | ✅ |
 
-## Having Issues?
+## Running Tests
 
-Thanks to everyone who has contributed to the repository. 
+Build the unit-test target first, then run `ctest`:
 
-This repository covers a _lot_ of ground. JUCE itself has a lot of surface area. It's a group effort to maintain the garden and keep things nice!
+```bash
+cmake --build build --config Debug --target Tests
+ctest --test-dir build --verbose --output-on-failure -C Debug
+```
 
-If something isn't just working out of the box — *it's probably not just you* — others are running into the problem, too, I promise. Check out [the official docs](https://melatonin.dev/manuals/pamplejuce), then please do [open an issue](https://github.com/sudara/pamplejuce/issues/new)!
+Benchmarks are built separately and are not part of the default `ctest` run:
+
+```bash
+cmake --build build --config Debug --target Benchmarks
+./build/Debug/Benchmarks
+```
+
+## Validating the AU Plugin
+
+```bash
+auval -v aumu Sn01 Snes
+```
+
+## Architecture
+
+Built on [JUCE 8](https://juce.com) via the [Pamplejuce](https://github.com/sudara/pamplejuce) template. The current processor uses a simple internal synth voice as a functional placeholder while the SNES-specific BRR, interpolation, envelope, and echo stages are implemented.
+
+## License
+
+[MIT](LICENSE)
