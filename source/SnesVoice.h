@@ -1,0 +1,81 @@
+#pragma once
+#include <juce_audio_basics/juce_audio_basics.h>
+#include "SnesVoiceState.h"
+#include "SnesSound.h"
+#include "SnesGaussian.h"
+#include <atomic>
+#include <cmath>
+
+class SnesVoice : public juce::SynthesiserVoice
+{
+public:
+    SnesVoice();
+
+    void reset() noexcept;
+
+    bool canPlaySound (juce::SynthesiserSound* sound) override;
+
+    void startNote (int midiNoteNumber, float velocity,
+                    juce::SynthesiserSound* sound,
+                    int currentPitchWheelPosition) override;
+
+    void stopNote (float velocity, bool allowTailOff) override;
+
+    void pitchWheelMoved (int newPosition) override;
+    void controllerMoved (int, int) override {}
+
+    void renderNextBlock (juce::AudioBuffer<float>& outputBuffer,
+                          int startSample, int numSamples) override;
+
+    // Called on message thread by VoiceMeterComponent (atomic read is safe)
+    float getEnvelopeLevel() const noexcept
+    {
+        return static_cast<float> (envelopeLevel_.load (std::memory_order_relaxed));
+    }
+
+private:
+    SnesVoiceState state_;
+    std::atomic<float> envelopeLevel_ { 0.0f };
+
+    float velocity_        = 1.0f;   // set on startNote, applied in render32kHz
+    int   basePitchReg_    = 0;      // pitchReg without pitch-bend
+    float pitchBendRatio_  = 1.0f;   // updated by pitchWheelMoved
+
+    juce::LagrangeInterpolator resamplerL_;
+    juce::LagrangeInterpolator resamplerR_;
+
+    static constexpr int kInternalBufSize = 4096;
+    float internalBufL_[kInternalBufSize] {};
+    float internalBufR_[kInternalBufSize] {};
+    int leftoverSamples_ = 0;   // unconsumed 32 kHz samples carried over from the previous block
+
+    bool voiceDied_ = false;
+    float lastOutputL_ = 0.0f;
+    float lastOutputR_ = 0.0f;
+    float transitionL_ = 0.0f;
+    float transitionR_ = 0.0f;
+    int transitionSamplesRemaining_ = 0;
+
+    static constexpr int kTransitionLengthSamples = 32;
+
+    // Compute pitch register from MIDI note and sound metadata
+    int computePitchReg (int midiNote, double brrSampleRate, int rootNote) const;
+
+    // Render nSamples at 32 kHz into internalBufL/R
+    void render32kHz (int nSamples);
+
+    // Decode next ADPCM nibble from BRR stream → 16-bit PCM stored in ring buffer
+    void decodeBrrNibble();
+
+    // 4-tap Gaussian interpolation using state_.gaussOffset and sampleBuf ring
+    int gaussianInterp() const;
+
+    // Advance ADSR one tick; returns false when voice should die
+    bool tickEnvelope();
+
+    void beginHardStopTransition() noexcept;
+    void resetVoiceState (bool keepTransition) noexcept;
+    void addTransitionToOutput (float* outL, float* outR, int numSamples) noexcept;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SnesVoice)
+};

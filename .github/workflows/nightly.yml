@@ -9,7 +9,5 @@ on:
 
 jobs:
   nightly:
-    # Only run on the original Pamplejuce repo, not forks or template copies
-    if: github.repository == 'sudara/pamplejuce'
     uses: ./.github/workflows/build_and_test.yml
     secrets: inherit

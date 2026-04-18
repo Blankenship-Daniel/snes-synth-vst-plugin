@@ -166,6 +166,11 @@ target_link_libraries("${PROJECT_NAME}" PRIVATE SharedCode)
 # IPP support, comment out to disable
 include(PamplejuceIPP)
 
+option(WITH_SANITIZERS "Enable AddressSanitizer and UBSan" OFF)
+if(WITH_SANITIZERS)
+    include(Sanitizers)
+endif()
+
 # Everything related to the tests target
 include(Tests)
 

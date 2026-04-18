@@ -29,3 +29,12 @@
     plugin.editorBeingDeleted (editor);
     delete editor;
 }
+
+[[maybe_unused]] static void runWithAudioProcessing (double sampleRate, int blockSize,
+    const std::function<void (PluginProcessor&)>& testCode)
+{
+    PluginProcessor plugin;
+    plugin.prepareToPlay (sampleRate, blockSize);
+    testCode (plugin);
+    plugin.releaseResources();
+}
